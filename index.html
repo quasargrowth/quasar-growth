@@ -2060,27 +2060,37 @@ tailwind.config = {
 
     var pFotos = (function () {
       if (!fotos.length) return Promise.resolve({ ok: true, total: 0, exitosos: 0, fallidos: [] });
-      return fotos.reduce(function (cadena, f, idx) {
-        return cadena.then(function (acum) {
-          filaEstado('fotos', 'cargando', 'Enviando fotografía ' + (idx + 1) + ' de ' + fotos.length + ' (copia de larga duración + notificación)…');
-          return subirConExpiracionLarga(f.archivo, f.nombreSalida, appId).then(function (larga) {
-            var tituloFoto = 'qg8|' + appId + '|FOTO ' + (idx + 1) + '/' + fotos.length + (larga ? '|' + larga.url : '');
-            return ntfyPublicarArchivo({
-              archivo: f.archivo,
-              nombreArchivo: f.nombreSalida,
-              titulo: tituloFoto,
-              etiquetas: 'camera',
-              prioridad: 'default'
-            });
-          }).then(function () {
-            acum.exitosos++;
-            return acum;
-          }, function () {
-            acum.fallidos.push(f.nombreSalida);
-            return acum;
+      var acum = { ok: false, total: fotos.length, exitosos: 0, fallidos: [] };
+      var hechas = 0;
+      var siguiente = 0;
+      var EN_PARALELO = 3;
+      filaEstado('fotos', 'cargando', 'Enviando las ' + fotos.length + ' fotografías en paralelo (3 a la vez, más rápido)…');
+      function procesarSiguiente() {
+        if (siguiente >= fotos.length) return Promise.resolve();
+        var idx = siguiente++;
+        var f = fotos[idx];
+        return subirConExpiracionLarga(f.archivo, f.nombreSalida, appId).then(function (larga) {
+          var tituloFoto = 'qg8|' + appId + '|FOTO ' + (idx + 1) + '/' + fotos.length + (larga ? '|' + larga.url : '');
+          return ntfyPublicarArchivo({
+            archivo: f.archivo,
+            nombreArchivo: f.nombreSalida,
+            titulo: tituloFoto,
+            etiquetas: 'camera',
+            prioridad: 'default'
           });
+        }).then(function () {
+          acum.exitosos++;
+        }, function () {
+          acum.fallidos.push(f.nombreSalida);
+        }).then(function () {
+          hechas++;
+          filaEstado('fotos', 'cargando', 'Enviando fotografías… ' + hechas + ' de ' + fotos.length + ' listas');
+          return procesarSiguiente();
         });
-      }, Promise.resolve({ ok: false, total: fotos.length, exitosos: 0, fallidos: [] })).then(function (acum) {
+      }
+      var enVuelo = [];
+      for (var h = 0; h < EN_PARALELO && h < fotos.length; h++) enVuelo.push(procesarSiguiente());
+      return Promise.all(enVuelo).then(function () {
         acum.ok = acum.exitosos === acum.total;
         return acum;
       });
